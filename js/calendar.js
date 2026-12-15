@@ -120,15 +120,16 @@ window.MocCarCalendar = {
 
       const dayOfWeekShort = this.getDayOfWeekShort(dateObj.getDay());
 
-      const cellDateStart = new Date(year, month, day, 0, 0, 0);
-      const cellDateEnd = new Date(year, month, day, 23, 59, 59);
+      const cellDateStart = new Date(year, month, day, 0, 0, 0, 0);
+      const cellDateEnd = new Date(year, month, day, 23, 59, 59, 999);
 
       const dayRentals = rentals.filter(r => {
-        if (r.status === 'Đã Hủy') return false;
+        if (!r || r.status === 'Đã Hủy') return false;
         const pDate = new Date(r.pickupDate);
         const rDate = new Date(r.returnDate);
+        if (isNaN(pDate.getTime()) || isNaN(rDate.getTime())) return false;
         return pDate <= cellDateEnd && rDate >= cellDateStart;
-      });
+      }).sort((a, b) => new Date(a.pickupDate) - new Date(b.pickupDate));
 
       html += `
         <div class="calendar-day-cell ${todayClass}">
@@ -147,10 +148,10 @@ window.MocCarCalendar = {
               const fullTooltip = `${r.carName} (${r.bks})\nKhách: ${r.customerName}${phoneStr}\nNhận: ${this.formatFullDateTimeWithDay(r.pickupDate)}\nTrả: ${this.formatFullDateTimeWithDay(r.returnDate)}`;
 
               return `
-                <div class="rental-pill ${pillClass}" onclick="window.MocCarBooking.openQuickView('${r.id}')" title="${this.escapeHtml(fullTooltip)}">
+                <div class="rental-pill ${pillClass}" onclick="window.MocCarBooking.openQuickView('${this.escapeHtml(r.id)}')" title="${this.escapeHtml(fullTooltip)}">
                   <div style="display:flex; flex-direction:column; overflow:hidden;">
                     <div style="font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
-                      <i class="fas fa-motorcycle"></i> ${r.bks} - ${this.escapeHtml(r.customerName)}
+                      <i class="fas fa-motorcycle"></i> ${this.escapeHtml(r.bks)} - ${this.escapeHtml(r.customerName)}
                     </div>
                     <div style="font-size:0.68rem; opacity:0.9; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
                       ${pickupFmt} ➔ ${returnFmt}
@@ -227,22 +228,26 @@ window.MocCarCalendar = {
           <tr>
             <td class="matrix-car-col">
               <div style="font-weight:700;">${this.escapeHtml(car.name)}</div>
-              <div style="font-size:0.75rem; color: var(--accent-gold);">${car.bks}</div>
+              <div style="font-size:0.75rem; color: var(--accent-gold);">${this.escapeHtml(car.bks)}</div>
             </td>
         `;
 
         for (let day = 1; day <= lastDay; day++) {
-          const dateObj = new Date(year, month, day);
           const cellDateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-          const dayStart = new Date(year, month, day, 0, 0, 0);
-          const dayEnd = new Date(year, month, day, 23, 59, 59);
+          const dayStart = new Date(year, month, day, 0, 0, 0, 0);
+          const dayEnd = new Date(year, month, day, 23, 59, 59, 999);
 
-          const activeRental = rentals.find(r => {
-            if (r.carId !== car.id || r.status === 'Đã Hủy') return false;
+          const matchingRentals = rentals.filter(r => {
+            if (!r || String(r.carId) !== String(car.id) || r.status === 'Đã Hủy') return false;
             const pDate = new Date(r.pickupDate);
             const rDate = new Date(r.returnDate);
+            if (isNaN(pDate.getTime()) || isNaN(rDate.getTime())) return false;
             return pDate <= dayEnd && rDate >= dayStart;
           });
+
+          const statusPriority = { 'Đang Thuê': 0, 'Đã Đặt': 1, 'Đã Trả': 2 };
+          matchingRentals.sort((a, b) => (statusPriority[a.status] ?? 9) - (statusPriority[b.status] ?? 9));
+          const activeRental = matchingRentals[0] || null;
 
           if (activeRental) {
             const statusClass = activeRental.status === 'Đang Thuê' ? 'active' : (activeRental.status === 'Đã Đặt' ? 'booked' : 'done');
@@ -253,7 +258,7 @@ window.MocCarCalendar = {
 
             tableHtml += `
               <td class="matrix-cell-day ${statusClass}" 
-                  onclick="window.MocCarBooking.openQuickView('${activeRental.id}')"
+                  onclick="window.MocCarBooking.openQuickView('${this.escapeHtml(activeRental.id)}')"
                   title="${this.escapeHtml(tooltip)}">
                   <i class="fas fa-user-check" style="font-size: 0.75rem;"></i>
               </td>
@@ -261,8 +266,8 @@ window.MocCarCalendar = {
           } else {
             tableHtml += `
               <td class="matrix-cell-day" 
-                  onclick="window.MocCarCalendar.onQuickAdd('${cellDateStr}', '${car.id}')"
-                  title="Lịch trống - Bấm để đặt xe máy ${car.name}">
+                  onclick="window.MocCarCalendar.onQuickAdd('${cellDateStr}', '${this.escapeHtml(car.id)}')"
+                  title="Lịch trống - Bấm để đặt xe máy ${this.escapeHtml(car.name)}">
               </td>
             `;
           }
@@ -277,7 +282,12 @@ window.MocCarCalendar = {
   },
 
   onQuickAdd(dateStr, carId = null) {
-    const pickupIso = `${dateStr}T08:00`;
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const timeStr = dateStr === todayStr
+      ? `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+      : '08:00';
+    const pickupIso = `${dateStr}T${timeStr}`;
     window.MocCarBooking.openModal(null, {
       carId: carId,
       pickupDate: pickupIso

@@ -6,9 +6,10 @@
 
 class SyncEngine {
   constructor() {
-    this.defaultSyncKey = 'MOCCAR-SYNC';
-    this.syncKey = localStorage.getItem('moc_car_sync_key') || this.defaultSyncKey;
-    if (!localStorage.getItem('moc_car_sync_key')) {
+    this.defaultSyncKey = 'RENT-MOTORBIKE';
+    const storedKey = localStorage.getItem('moc_car_sync_key');
+    this.syncKey = (!storedKey || storedKey === 'MOCCAR-SYNC') ? this.defaultSyncKey : storedKey;
+    if (!storedKey || storedKey === 'MOCCAR-SYNC') {
       localStorage.setItem('moc_car_sync_key', this.defaultSyncKey);
     }
 
@@ -21,16 +22,22 @@ class SyncEngine {
     this.channel = null;
     this.syncStatus = 'idle'; // 'idle', 'syncing', 'success', 'error'
     this.lastSyncedAt = localStorage.getItem('moc_car_last_synced') || null;
-    this.appKey = 'moc_car_fleet_v1';
+    this.appKey = 'rent_motorbike_v1';
     this.isProcessingSync = false;
+    this.pendingLocalSync = false;
+    this.lastLocalMutationAt = 0;
     this.pushTimer = null;
     this.pollIntervalTimer = null;
     this.lastPayloadHash = '';
   }
 
+  hasCustomExternalSyncKey() {
+    return !!(this.syncKey && this.syncKey !== this.defaultSyncKey);
+  }
+
   init() {
     this.setupCrossTabSync();
-    if (this.autoSyncEnabled && this.syncKey) {
+    if (this.autoSyncEnabled && this.hasCustomExternalSyncKey()) {
       this.pullFromCloud({ silent: true });
       this.startContinuousPolling(5000);
     }
@@ -60,9 +67,9 @@ class SyncEngine {
       }
     });
 
-    // Sync on tab focus
+    // Sync on tab focus only if using custom KeyVal sync key
     window.addEventListener('focus', () => {
-      if (this.autoSyncEnabled && this.syncKey && !this.isProcessingSync) {
+      if (this.autoSyncEnabled && this.hasCustomExternalSyncKey() && !this.isProcessingSync && !this.pendingLocalSync) {
         this.pullFromCloud({ silent: true });
       }
     });
@@ -70,30 +77,36 @@ class SyncEngine {
 
   startContinuousPolling(intervalMs = 5000) {
     if (this.pollIntervalTimer) clearInterval(this.pollIntervalTimer);
+    if (!this.hasCustomExternalSyncKey()) return;
     this.pollIntervalTimer = setInterval(() => {
-      if (this.autoSyncEnabled && this.syncKey && !this.isProcessingSync) {
+      if (this.autoSyncEnabled && this.hasCustomExternalSyncKey() && !this.isProcessingSync && !this.pendingLocalSync) {
         this.pullFromCloud({ silent: true });
       }
     }, intervalMs);
   }
 
   notifyLocalChange(action = 'update') {
+    this.lastLocalMutationAt = Date.now();
+    this.pendingLocalSync = true;
+
     // Send message to other tabs on same device
     if (this.channel) {
       try {
         this.channel.postMessage({
           source: 'moc_car_tab',
           action: action,
-          timestamp: Date.now()
+          timestamp: this.lastLocalMutationAt
         });
       } catch (e) {
         console.warn('BroadcastChannel error sending message:', e);
       }
     }
 
-    // Auto-push to cloud if enabled
-    if (this.autoSyncEnabled && this.syncKey && !this.isProcessingSync) {
+    // Auto-push to cloud (Firebase & optional KeyVal)
+    if (this.autoSyncEnabled && !this.isProcessingSync) {
       this.debounceAutoPush();
+    } else {
+      this.pendingLocalSync = false;
     }
   }
 
@@ -118,12 +131,18 @@ class SyncEngine {
 
   debounceAutoPush() {
     if (this.pushTimer) clearTimeout(this.pushTimer);
-    this.pushTimer = setTimeout(() => {
-      this.pushToCloud({ silent: true });
-      if (typeof window.syncDataToCloud === 'function') {
-        window.syncDataToCloud();
+    this.pushTimer = setTimeout(async () => {
+      try {
+        if (typeof window.syncDataToCloud === 'function' && window.db) {
+          await window.syncDataToCloud();
+        }
+        if (this.hasCustomExternalSyncKey()) {
+          await this.pushToCloud({ silent: true });
+        }
+      } finally {
+        this.pendingLocalSync = false;
       }
-    }, 1000);
+    }, 350);
   }
 
   // --- HELPER UNICODE SAFE BASE64 ---
@@ -166,6 +185,25 @@ class SyncEngine {
 
   // Cloud API Push Function
   async pushToCloud(options = { silent: false }) {
+    if (!this.hasCustomExternalSyncKey() && typeof window.syncDataToCloud === 'function' && window.db) {
+      this.setSyncStatus('syncing');
+      const ok = await window.syncDataToCloud();
+      if (ok) {
+        this.lastSyncedAt = new Date().toISOString();
+        localStorage.setItem('moc_car_last_synced', this.lastSyncedAt);
+        this.setSyncStatus('success');
+        if (!options.silent && window.MocCarApp) {
+          window.MocCarApp.showToast('Đã đồng bộ dữ liệu lên Firebase Cloud thành công!', 'success');
+        }
+        return true;
+      }
+      this.setSyncStatus('error');
+      if (!options.silent && window.MocCarApp) {
+        window.MocCarApp.showToast('Không thể đồng bộ lên Firebase Cloud!', 'danger');
+      }
+      return false;
+    }
+
     if (!this.syncKey) {
       if (!options.silent && window.MocCarApp) {
         window.MocCarApp.showToast('Vui lòng nhập hoặc tạo Mã Đồng Bộ trước!', 'warning');
@@ -240,6 +278,13 @@ class SyncEngine {
 
   // Cloud API Pull Function
   async pullFromCloud(options = { silent: false }) {
+    if (!this.hasCustomExternalSyncKey()) {
+      if (!options.silent && window.MocCarApp) {
+        window.MocCarApp.showToast('Dữ liệu đang được đồng bộ tự động qua Firebase Cloud!', 'info');
+      }
+      return true;
+    }
+
     if (!this.syncKey) {
       if (!options.silent && window.MocCarApp) {
         window.MocCarApp.showToast('Vui lòng nhập Mã Đồng Bộ để tải dữ liệu!', 'warning');
@@ -247,7 +292,9 @@ class SyncEngine {
       return false;
     }
 
-    if (this.isProcessingSync) return false;
+    if (this.isProcessingSync || this.pendingLocalSync || (Date.now() - this.lastLocalMutationAt < 5000)) {
+      return false;
+    }
     this.isProcessingSync = true;
     this.setSyncStatus('syncing');
 
@@ -479,8 +526,10 @@ window.syncDataToCloud = async function (data) {
       lastUpdated: new Date().toISOString()
     });
     console.log("Đã đồng bộ dữ liệu lên Firebase Firestore thành công!");
+    return true;
   } catch (error) {
     console.error("Lỗi khi gửi dữ liệu lên Cloud Firebase:", error);
+    return false;
   }
 };
 

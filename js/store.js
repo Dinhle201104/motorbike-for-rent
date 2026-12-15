@@ -62,7 +62,7 @@ class Store {
       if (rent.isVehicleSwitchContinuation && price === 0) return;
       if (isNaN(price) || price <= 0) {
         const car = this.getCarById(rent.carId);
-        const dailyRate = car ? (Number(car.dailyRate) || 800000) : 800000;
+        const dailyRate = car ? (Number(car.dailyRate) || 150000) : 150000;
         
         let days = 1;
         if (rent.pickupDate && rent.returnDate) {
@@ -108,12 +108,17 @@ class Store {
 
   getCarById(id) {
     if (!id) return null;
-    return (this.cars || []).find(c => c.id === id) || null;
+    const targetId = String(id);
+    return (this.cars || []).find(c => String(c.id) === targetId) || null;
   }
 
   addCar(carData) {
+    let newId = 'car-' + Date.now();
+    while ((this.cars || []).some(c => String(c.id) === newId)) {
+      newId = 'car-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+    }
     const newCar = {
-      id: 'car-' + Date.now(),
+      id: newId,
       name: carData.name || 'Xe Máy Mới',
       bks: carData.bks || 'Chưa BKS',
       type: carData.type || 'Xe tay ga',
@@ -126,12 +131,13 @@ class Store {
   }
 
   updateCar(id, carData) {
-    const idx = (this.cars || []).findIndex(c => c.id === id);
+    const targetId = String(id);
+    const idx = (this.cars || []).findIndex(c => String(c.id) === targetId);
     if (idx !== -1) {
       this.cars[idx] = {
         ...this.cars[idx],
         ...carData,
-        dailyRate: carData.dailyRate !== undefined ? (Number(carData.dailyRate) || 800000) : this.cars[idx].dailyRate
+        dailyRate: carData.dailyRate !== undefined ? (Number(carData.dailyRate) || 150000) : this.cars[idx].dailyRate
       };
       this.saveCars();
       return this.cars[idx];
@@ -140,7 +146,8 @@ class Store {
   }
 
   deleteCar(id) {
-    this.cars = (this.cars || []).filter(c => c.id !== id);
+    const targetId = String(id);
+    this.cars = (this.cars || []).filter(c => String(c.id) !== targetId);
     this.saveCars();
   }
 
@@ -151,7 +158,8 @@ class Store {
 
   getRentalById(id) {
     if (!id) return null;
-    return (this.rentals || []).find(r => r.id === id) || null;
+    const targetId = String(id);
+    return (this.rentals || []).find(r => String(r.id) === targetId) || null;
   }
 
   getAvailableCarsForPeriod(startDate, endDate, excludeRentalId = null) {
@@ -162,8 +170,8 @@ class Store {
     return (this.cars || []).filter(car => {
       if (car.status !== 'Hoạt động') return false;
       return !(this.rentals || []).some(rental => {
-        if (rental.carId !== car.id ||
-            rental.id === excludeRentalId ||
+        if (String(rental.carId) !== String(car.id) ||
+            (excludeRentalId && String(rental.id) === String(excludeRentalId)) ||
             rental.status === 'Đã Hủy' ||
             rental.status === 'Đã Trả') return false;
 
@@ -253,21 +261,37 @@ class Store {
   addRental(rentalData) {
     const car = this.getCarById(rentalData.carId);
     const depositAmt = Number(rentalData.depositAmount) || 0;
-    
+    const dailyRate = Number(rentalData.dailyRate) || (car ? (Number(car.dailyRate) || 150000) : 150000);
+
+    let daysCount = 1;
+    if (rentalData.pickupDate && rentalData.returnDate) {
+      const start = new Date(rentalData.pickupDate);
+      const end = new Date(rentalData.returnDate);
+      if (!isNaN(start.getTime()) && !isNaN(end.getTime()) && end > start) {
+        const diffHours = (end - start) / (1000 * 60 * 60);
+        daysCount = Math.max(1, Math.round((diffHours / 24) * 10) / 10);
+      }
+    }
+
     // Calculate fallback price if rentalPrice is 0
     let rentalPrice = Number(rentalData.rentalPrice) || 0;
     if (rentalPrice <= 0 && !rentalData.isVehicleSwitchContinuation) {
-      const dailyRate = car ? (Number(car.dailyRate) || 800000) : 800000;
-      rentalPrice = dailyRate;
+      rentalPrice = Math.round(dailyRate * daysCount);
     }
 
     const isDone = rentalData.status === 'Đã Trả';
 
+    let newId = 'rent-' + Date.now();
+    while ((this.rentals || []).some(r => String(r.id) === newId)) {
+      newId = 'rent-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+    }
+
     const newRental = {
-      id: 'rent-' + Date.now(),
+      id: newId,
       carId: rentalData.carId || '',
       carName: car ? car.name : (rentalData.carName || 'Xe không tên'),
       bks: car ? car.bks : (rentalData.bks || '---'),
+      dailyRate: dailyRate,
       rentalPrice: rentalPrice,
       pickupDate: rentalData.pickupDate || new Date().toISOString().slice(0, 16),
       returnDate: rentalData.returnDate || new Date().toISOString().slice(0, 16),
@@ -296,20 +320,23 @@ class Store {
   }
 
   updateRental(id, rentalData) {
-    const idx = (this.rentals || []).findIndex(r => r.id === id);
+    const targetId = String(id);
+    const idx = (this.rentals || []).findIndex(r => String(r.id) === targetId);
     if (idx !== -1) {
       const current = this.rentals[idx];
       const targetCarId = rentalData.carId !== undefined ? rentalData.carId : current.carId;
       const car = this.getCarById(targetCarId);
 
       const isCompleting = (rentalData.status !== undefined ? rentalData.status : current.status) === 'Đã Trả';
-      
+      const dailyRate = rentalData.dailyRate !== undefined
+        ? (Number(rentalData.dailyRate) || (car ? (Number(car.dailyRate) || 150000) : 150000))
+        : (current.dailyRate || (car ? (Number(car.dailyRate) || 150000) : 150000));
+
       let rentalPrice = rentalData.rentalPrice !== undefined ? Number(rentalData.rentalPrice) : Number(current.rentalPrice);
       const isFreeContinuation = (rentalData.isVehicleSwitchContinuation === true ||
         (current.isVehicleSwitchContinuation && rentalData.isVehicleSwitchContinuation !== false)) &&
         rentalPrice === 0;
       if ((isNaN(rentalPrice) || rentalPrice <= 0) && !isFreeContinuation) {
-        const dailyRate = car ? (Number(car.dailyRate) || 800000) : 800000;
         rentalPrice = dailyRate;
       }
 
@@ -328,6 +355,7 @@ class Store {
         ...rentalData,
         carName: car ? car.name : (rentalData.carName || current.carName || 'Xe không tên'),
         bks: car ? car.bks : (rentalData.bks || current.bks || '---'),
+        dailyRate: dailyRate,
         rentalPrice: rentalPrice,
         depositAmount: initialDeposit,
         depositRefunded: depositRefunded,
@@ -360,10 +388,11 @@ class Store {
   }
 
   deleteRental(id) {
-    const exists = (this.rentals || []).some(r => r.id === id);
+    const targetId = String(id);
+    const exists = (this.rentals || []).some(r => String(r.id) === targetId);
     if (!exists) return false;
 
-    this.rentals = (this.rentals || []).filter(r => r.id !== id);
+    this.rentals = (this.rentals || []).filter(r => String(r.id) !== targetId);
     this.saveRentals();
     return true;
   }

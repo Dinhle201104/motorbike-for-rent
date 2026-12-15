@@ -440,6 +440,11 @@ if (typeof window.listenForCloudChanges === 'function') {
   window.listenForCloudChanges((newData) => {
     if (!newData) return;
 
+    if (window.MocCarSync && (window.MocCarSync.pendingLocalSync ||
+        (Date.now() - window.MocCarSync.lastLocalMutationAt < 3000))) {
+      return;
+    }
+
     const remoteCars = Array.isArray(newData.cars) ? newData.cars : [];
     const remoteRentals = Array.isArray(newData.rentals) ? newData.rentals : [];
 
@@ -450,17 +455,22 @@ if (typeof window.listenForCloudChanges === 'function') {
     });
 
     if (remoteHash !== localHash) {
-      if (window.MocCarStore) {
-        window.MocCarStore.cars = remoteCars;
-        window.MocCarStore.rentals = remoteRentals;
-        localStorage.setItem('moc_car_fleet_v2', JSON.stringify(remoteCars));
-        localStorage.setItem('moc_car_rentals_v2', JSON.stringify(remoteRentals));
-        window.MocCarStore.repairCorruptedRentalPrices();
-      }
+      if (window.MocCarSync) window.MocCarSync.isProcessingSync = true;
+      try {
+        if (window.MocCarStore) {
+          window.MocCarStore.cars = remoteCars;
+          window.MocCarStore.rentals = remoteRentals;
+          localStorage.setItem('moc_car_fleet_v2', JSON.stringify(remoteCars));
+          localStorage.setItem('moc_car_rentals_v2', JSON.stringify(remoteRentals));
+          window.MocCarStore.repairCorruptedRentalPrices();
+        }
 
-      if (window.MocCarApp) {
-        window.MocCarApp.refreshAllViews();
-        window.MocCarApp.showToast('🔄 Dữ liệu vừa được tự động đồng bộ từ Firebase Cloud!', 'info');
+        if (window.MocCarApp) {
+          window.MocCarApp.refreshAllViews();
+          window.MocCarApp.showToast('🔄 Dữ liệu vừa được tự động đồng bộ từ Firebase Cloud!', 'info');
+        }
+      } finally {
+        if (window.MocCarSync) window.MocCarSync.isProcessingSync = false;
       }
     }
   });

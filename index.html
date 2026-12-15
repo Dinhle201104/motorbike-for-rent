@@ -439,12 +439,12 @@
             <!-- Cảnh báo xe đang có người thuê / trùng lịch -->
             <div class="form-group full-width" id="booking-conflict-alert" style="display: none;"></div>
 
-            <!-- Giá tiền thuê -->
+            <!-- Đơn giá thuê theo ngày -->
             <div class="form-group">
-              <label class="form-label">Giá Tiền Thuê Xe Máy (VNĐ, có thể chỉnh sửa) <span class="req">*</span></label>
+              <label class="form-label">Giá Tiền Thuê Xe / Ngày (VNĐ, có thể chỉnh sửa) <span class="req">*</span></label>
               <input type="text" inputmode="numeric" class="form-input currency-input" id="booking-rental-price"
                 placeholder="150.000" required>
-              <div class="form-hint highlight" id="booking-duration-badge">Giá mặc định theo giá thuê ngày của xe; có thể chỉnh sửa.</div>
+              <div class="form-hint">Giá thuê 1 ngày mặc định theo xe; có thể chỉnh sửa.</div>
             </div>
 
             <!-- Trạng thái đơn -->
@@ -456,6 +456,22 @@
                 <option value="Đã Trả">Đã Trả (Cộng Doanh Thu & Hoàn Cọc)</option>
                 <option value="Đã Hủy">Đã Hủy</option>
               </select>
+            </div>
+
+            <!-- Tổng số tiền thuê (Cần thanh toán & Cộng vào doanh thu) -->
+            <div class="form-group full-width"
+              style="background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.35); border-radius: var(--radius-md); padding: 0.85rem 1rem;">
+              <label class="form-label"
+                style="color: var(--primary); font-weight: 700; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.4rem;">
+                <span><i class="fas fa-calculator"></i> Tổng Số Tiền Thuê - Cần Thanh Toán (VNĐ) <span class="req">*</span></span>
+                <span class="form-hint highlight" id="booking-duration-badge" style="font-size: 0.8rem;">Tự động tính theo số ngày thuê</span>
+              </label>
+              <input type="text" inputmode="numeric" class="form-input currency-input" id="booking-total-price"
+                placeholder="450.000" required
+                style="font-size: 1.15rem; font-weight: 800; color: var(--primary); border-color: rgba(16, 185, 129, 0.5);">
+              <div class="form-hint" style="color: #a7f3d0;">
+                Tự động tính = Giá thuê/ngày × Số ngày thuê. Đây là số tiền cần thanh toán và sẽ cộng vào doanh thu.
+              </div>
             </div>
 
             <!-- Ngày & Giờ Nhận Xe -->
@@ -618,6 +634,27 @@
     </div>
   </div>
 
+
+  <div class="modal-backdrop" id="modal-confirm-delete" style="z-index: 280;">
+    <div class="modal-content" style="max-width: 440px;">
+      <div class="modal-header">
+        <div class="modal-title" style="color: #f87171;">
+          <i class="fas fa-trash-alt"></i> Xác Nhận Xóa Đơn Thuê
+        </div>
+        <button class="modal-close" data-dismiss="modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin-bottom: 0.75rem; color: var(--text-main);">Bạn có chắc chắn muốn xóa đơn cho thuê xe này?</p>
+        <div class="glass-card" id="confirm-delete-details" style="padding: 0.85rem; font-size: 0.88rem; line-height: 1.6;"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-dismiss="modal">Hủy Bỏ</button>
+        <button type="button" class="btn btn-danger" id="btn-confirm-delete-rental">
+          <i class="fas fa-trash-alt"></i> Xóa Đơn Này
+        </button>
+      </div>
+    </div>
+  </div>
 
   <!-- ==========================================================================
        MODAL 3: XÁC NHẬN TRẢ XE & QUYẾT TOÁN HOÀN CỌC

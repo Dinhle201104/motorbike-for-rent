@@ -7,6 +7,7 @@ window.MocCarBooking = {
   currentEditingId: null,
   currentUploadedImages: [],
   currentSwitchRentalId: null,
+  currentPendingDeleteId: null,
 
   init() {
     this.bindEvents();
@@ -16,6 +17,7 @@ window.MocCarBooking = {
     const pickupInput = document.getElementById('booking-pickup');
     const returnInput = document.getElementById('booking-return');
     const carSelect = document.getElementById('booking-car-id');
+    const rentalPriceInput = document.getElementById('booking-rental-price');
     const depositTypeSelect = document.getElementById('booking-deposit-type');
 
     if (carSelect) {
@@ -23,6 +25,11 @@ window.MocCarBooking = {
         this.onCarSelected(e.target.value);
         this.validateAndCheckConflict();
       });
+    }
+
+    if (rentalPriceInput) {
+      rentalPriceInput.addEventListener('input', () => this.calculateTotalEstimate(true));
+      rentalPriceInput.addEventListener('change', () => this.calculateTotalEstimate(true));
     }
 
     if (pickupInput) {
@@ -34,7 +41,7 @@ window.MocCarBooking = {
 
     if (returnInput) {
       returnInput.addEventListener('change', () => {
-        this.calculateTotalEstimate();
+        this.calculateTotalEstimate(true);
         this.validateAndCheckConflict();
       });
     }
@@ -54,6 +61,33 @@ window.MocCarBooking = {
         e.preventDefault();
         this.saveBooking();
       });
+    }
+
+    // Delegated actions for Quản Lý Đơn Thuê table buttons
+    const tableBody = document.getElementById('booking-table-tbody');
+    if (tableBody) {
+      tableBody.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-action][data-id]');
+        if (!btn) return;
+        const action = btn.getAttribute('data-action');
+        const id = btn.getAttribute('data-id');
+        if (!id) return;
+
+        if (action === 'view') {
+          this.openQuickView(id);
+        } else if (action === 'settle') {
+          this.openReturnSettlementModal(id);
+        } else if (action === 'edit') {
+          this.openModal(id);
+        } else if (action === 'delete') {
+          this.deleteBooking(id);
+        }
+      });
+    }
+
+    const confirmDeleteBtn = document.getElementById('btn-confirm-delete-rental');
+    if (confirmDeleteBtn) {
+      confirmDeleteBtn.addEventListener('click', () => this.executeDeleteBooking());
     }
 
     // Settlement Return Form Event
@@ -89,15 +123,6 @@ window.MocCarBooking = {
     return `${year}-${month}-${day}T${hours}:${minutes}`;
   },
 
-  setPickupDateToCurrentTime(value) {
-    const selectedDate = new Date(value);
-    if (isNaN(selectedDate.getTime())) return value;
-
-    const now = new Date();
-    selectedDate.setHours(now.getHours(), now.getMinutes(), 0, 0);
-    return this.formatLocalISO(selectedDate);
-  },
-
   populateCarDropdown() {
     const carSelect = document.getElementById('booking-car-id');
     if (!carSelect) return;
@@ -115,7 +140,7 @@ window.MocCarBooking = {
 
     cars.forEach(car => {
       // Kiểm tra xem xe này hiện có đang được thuê không
-      const activeRental = rentals.find(r => r.carId === car.id && r.status === 'Đang Thuê');
+      const activeRental = rentals.find(r => String(r.carId) === String(car.id) && r.status === 'Đang Thuê');
       let statusTag = '';
       if (activeRental) {
         const retDate = new Date(activeRental.returnDate);
@@ -135,6 +160,25 @@ window.MocCarBooking = {
     });
   },
 
+  formatDateTimeInputValue(val) {
+    if (!val) return '';
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(val)) return val;
+    const d = new Date(val);
+    return isNaN(d.getTime()) ? '' : this.formatLocalISO(d);
+  },
+
+  getRentalDaysCount(pickupVal, returnVal) {
+    if (!pickupVal || !returnVal) return { days: 1, diffHours: 24, valid: false };
+    const start = new Date(pickupVal);
+    const end = new Date(returnVal);
+    if (isNaN(start.getTime()) || isNaN(end.getTime()) || end <= start) {
+      return { days: 1, diffHours: 0, valid: false };
+    }
+    const diffHours = (end - start) / (1000 * 60 * 60);
+    const days = Math.max(1, Math.round((diffHours / 24) * 10) / 10);
+    return { days, diffHours, valid: true };
+  },
+
   onCarSelected(carId) {
     if (!carId) return;
     const car = window.MocCarStore.getCarById(carId);
@@ -142,17 +186,14 @@ window.MocCarBooking = {
 
     const priceInput = document.getElementById('booking-rental-price');
     if (priceInput) priceInput.value = window.MocCarUtils.formatMoneyInput(car.dailyRate);
-    this.calculateTotalEstimate();
+    this.calculateTotalEstimate(true);
   },
 
   onPickupDateChanged() {
     const pickupInput = document.getElementById('booking-pickup');
     const returnInput = document.getElementById('booking-return');
 
-    if (!pickupInput.value) return;
-    if (!this.currentEditingId) {
-      pickupInput.value = this.setPickupDateToCurrentTime(pickupInput.value);
-    }
+    if (!pickupInput || !pickupInput.value || !returnInput) return;
 
     const pickupTime = new Date(pickupInput.value);
     if (isNaN(pickupTime.getTime())) return;
@@ -160,7 +201,7 @@ window.MocCarBooking = {
     const returnTime = new Date(pickupTime.getTime() + 24 * 60 * 60 * 1000);
     returnInput.value = this.formatLocalISO(returnTime);
 
-    this.calculateTotalEstimate();
+    this.calculateTotalEstimate(true);
   },
 
   addHoursToReturn(hours) {
@@ -173,31 +214,38 @@ window.MocCarBooking = {
     const newReturn = new Date(baseTime.getTime() + hours * 60 * 60 * 1000);
     returnInput.value = this.formatLocalISO(newReturn);
 
-    this.calculateTotalEstimate();
+    this.calculateTotalEstimate(true);
     this.validateAndCheckConflict();
   },
 
-  calculateTotalEstimate() {
+  calculateTotalEstimate(updateTotalInput = true) {
     const pickupInput = document.getElementById('booking-pickup');
     const returnInput = document.getElementById('booking-return');
+    const dailyInput = document.getElementById('booking-rental-price');
+    const totalInput = document.getElementById('booking-total-price');
     const durationBadge = document.getElementById('booking-duration-badge');
 
-    if (!pickupInput.value || !returnInput.value) return;
+    if (!pickupInput?.value || !returnInput?.value) return;
 
     const start = new Date(pickupInput.value);
     const end = new Date(returnInput.value);
 
-    if (end <= start) {
+    if (isNaN(start.getTime()) || isNaN(end.getTime()) || end <= start) {
       if (durationBadge) durationBadge.textContent = 'Thời gian trả xe phải sau thời gian nhận!';
       return;
     }
 
-    const diffHours = (end - start) / (1000 * 60 * 60);
-    const daysFloat = diffHours / 24;
-    const daysDisplay = Math.max(1, Math.round(daysFloat * 10) / 10);
+    const { days: daysDisplay, diffHours } = this.getRentalDaysCount(pickupInput.value, returnInput.value);
+    const dailyRate = window.MocCarUtils.parseMoney(dailyInput ? dailyInput.value : 0);
+    const calculatedTotal = Math.round(dailyRate * daysDisplay);
+
+    if (updateTotalInput && totalInput) {
+      totalInput.value = calculatedTotal > 0 ? window.MocCarUtils.formatMoneyInput(calculatedTotal) : '';
+    }
 
     if (durationBadge) {
-      durationBadge.textContent = `Tổng thời gian thuê: ${daysDisplay} ngày (${Math.round(diffHours)} giờ)`;
+      const displayTotal = totalInput ? window.MocCarUtils.parseMoney(totalInput.value) : calculatedTotal;
+      durationBadge.textContent = `${daysDisplay} ngày (${Math.round(diffHours)} giờ) • ${this.formatMoney(dailyRate)} × ${daysDisplay} = ${this.formatMoney(displayTotal || calculatedTotal)}`;
     }
   },
 
@@ -257,8 +305,8 @@ window.MocCarBooking = {
 
     // Lọc các đơn đang hoạt động (không bị hủy hoặc đã trả) của xe này
     const candidates = rentals.filter(r => {
-      if (r.carId !== carId) return false;
-      if (excludeRentalId && r.id === excludeRentalId) return false;
+      if (String(r.carId) !== String(carId)) return false;
+      if (excludeRentalId && String(r.id) === String(excludeRentalId)) return false;
       if (r.status === 'Đã Hủy' || r.status === 'Đã Trả') return false;
       return true;
     });
@@ -514,7 +562,8 @@ window.MocCarBooking = {
 
   openModal(rentalId = null, prefillData = null) {
     this.populateCarDropdown();
-    this.currentEditingId = rentalId;
+    document.getElementById('modal-quick-view')?.classList.remove('active');
+    this.currentEditingId = rentalId || null;
     this.currentUploadedImages = [];
 
     const modal = document.getElementById('modal-booking');
@@ -523,44 +572,94 @@ window.MocCarBooking = {
 
     form.reset();
 
+    const carSelect = document.getElementById('booking-car-id');
+    const dailyPriceInput = document.getElementById('booking-rental-price');
+    const totalPriceInput = document.getElementById('booking-total-price');
+
     if (rentalId) {
       title.innerHTML = '<i class="fas fa-edit"></i> Chỉnh Sửa Đơn Cho Thuê';
       const rental = window.MocCarStore.getRentalById(rentalId);
-      if (rental) {
-        document.getElementById('booking-car-id').value = rental.carId;
-        document.getElementById('booking-pickup').value = rental.pickupDate;
-        document.getElementById('booking-return').value = rental.returnDate;
-        document.getElementById('booking-rental-price').value = window.MocCarUtils.formatMoneyInput(rental.rentalPrice);
-        document.getElementById('booking-customer-name').value = rental.customerName;
-        if (document.getElementById('booking-customer-phone')) {
-          document.getElementById('booking-customer-phone').value = rental.customerPhone || '';
-        }
-        if (document.getElementById('booking-delivery-address')) {
-          document.getElementById('booking-delivery-address').value = rental.deliveryAddress || '';
-        }
-        let depType = rental.depositType || 'Cọc tiền';
-        if (depType === 'Cọc xe') depType = 'Cọc giấy tờ';
-        document.getElementById('booking-deposit-type').value = depType;
-        document.getElementById('booking-deposit-amount').value = window.MocCarUtils.formatMoneyInput(rental.depositAmount || 0);
-        document.getElementById('booking-deposit-detail').value = rental.depositDetail || '';
-        document.getElementById('booking-customer-source').value = rental.customerSource || 'Khách vãng lai';
-        document.getElementById('booking-status').value = rental.status || 'Đã Đặt';
-        document.getElementById('booking-note').value = rental.note || '';
-
-        this.currentUploadedImages = rental.idImages ? [...rental.idImages] : [];
-        this.renderImagePreviews();
-
-        this.toggleDepositFields(depType);
-        this.calculateTotalEstimate();
+      if (!rental) {
+        this.currentEditingId = null;
+        window.MocCarApp.showToast('Không tìm thấy đơn thuê để chỉnh sửa. Vui lòng tải lại danh sách!', 'danger');
+        return;
       }
+
+      if (carSelect) {
+        const targetCarId = String(rental.carId || '');
+        const hasOption = Array.from(carSelect.options).some(opt => String(opt.value) === targetCarId);
+        if (targetCarId && !hasOption) {
+          const fallbackOpt = document.createElement('option');
+          fallbackOpt.value = targetCarId;
+          fallbackOpt.textContent = `${rental.carName || 'Xe máy'} (${rental.bks || '---'}) [Xe không còn trong đội]`;
+          carSelect.appendChild(fallbackOpt);
+        }
+        carSelect.value = targetCarId;
+      }
+
+      const pickupVal = this.formatDateTimeInputValue(rental.pickupDate);
+      const returnVal = this.formatDateTimeInputValue(rental.returnDate);
+      document.getElementById('booking-pickup').value = pickupVal;
+      document.getElementById('booking-return').value = returnVal;
+
+      const car = window.MocCarStore.getCarById(rental.carId);
+      const { days } = this.getRentalDaysCount(pickupVal, returnVal);
+      const fallbackDaily = car && Number(car.dailyRate) > 0
+        ? Number(car.dailyRate)
+        : Math.round((Number(rental.rentalPrice) || 0) / (days || 1));
+      const dailyRate = Number(rental.dailyRate) > 0 ? Number(rental.dailyRate) : fallbackDaily;
+
+      if (dailyPriceInput) dailyPriceInput.value = window.MocCarUtils.formatMoneyInput(dailyRate);
+      if (totalPriceInput) totalPriceInput.value = window.MocCarUtils.formatMoneyInput(rental.rentalPrice);
+
+      document.getElementById('booking-customer-name').value = rental.customerName || '';
+      if (document.getElementById('booking-customer-phone')) {
+        document.getElementById('booking-customer-phone').value = rental.customerPhone || '';
+      }
+      if (document.getElementById('booking-delivery-address')) {
+        document.getElementById('booking-delivery-address').value = rental.deliveryAddress || '';
+      }
+
+      let depType = rental.depositType || 'Cọc tiền';
+      if (depType === 'Cọc xe') depType = 'Cọc giấy tờ';
+      if (depType === 'Không cọc gì cả') depType = 'Không cọc';
+      document.getElementById('booking-deposit-type').value = depType;
+      document.getElementById('booking-deposit-amount').value = window.MocCarUtils.formatMoneyInput(rental.depositAmount || 0);
+      document.getElementById('booking-deposit-detail').value = rental.depositDetail || '';
+
+      const sourceSelect = document.getElementById('booking-customer-source');
+      if (sourceSelect) {
+        const srcVal = rental.customerSource || 'Khách vãng lai';
+        const hasSrc = Array.from(sourceSelect.options).some(opt => opt.value === srcVal);
+        sourceSelect.value = hasSrc ? srcVal : 'Khách vãng lai';
+      }
+
+      document.getElementById('booking-status').value = rental.status || 'Đã Đặt';
+      document.getElementById('booking-note').value = rental.note || '';
+
+      this.currentUploadedImages = rental.idImages ? [...rental.idImages] : [];
+      this.renderImagePreviews();
+
+      this.toggleDepositFields(depType);
+      this.calculateTotalEstimate(false);
     } else {
       title.innerHTML = '<i class="fas fa-plus-circle"></i> Tạo Đơn Cho Thuê Mới';
 
       const now = new Date();
-      document.getElementById('booking-pickup').value = this.formatLocalISO(now);
-      document.getElementById('booking-status').value = 'Đang Thuê';
+      const defaultPickup = prefillData?.pickupDate
+        ? this.formatDateTimeInputValue(prefillData.pickupDate)
+        : this.formatLocalISO(now);
+      document.getElementById('booking-pickup').value = defaultPickup;
+
+      const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+      const pickupDateObj = new Date(defaultPickup);
+      const isFutureDay = !isNaN(pickupDateObj.getTime()) && pickupDateObj > todayEnd;
+      document.getElementById('booking-status').value = isFutureDay ? 'Đã Đặt' : 'Đang Thuê';
 
       this.onPickupDateChanged();
+      if (prefillData?.returnDate) {
+        document.getElementById('booking-return').value = this.formatDateTimeInputValue(prefillData.returnDate);
+      }
       this.renderImagePreviews();
 
       document.getElementById('booking-deposit-type').value = 'Cọc tiền';
@@ -568,12 +667,11 @@ window.MocCarBooking = {
       document.getElementById('booking-deposit-detail').value = '';
       this.toggleDepositFields('Cọc tiền');
 
-      if (prefillData) {
-        if (prefillData.carId) document.getElementById('booking-car-id').value = prefillData.carId;
-        if (prefillData.pickupDate) document.getElementById('booking-pickup').value = prefillData.pickupDate;
-        if (prefillData.pickupDate && !prefillData.returnDate) this.onPickupDateChanged();
-        if (prefillData.returnDate) document.getElementById('booking-return').value = prefillData.returnDate;
+      if (prefillData?.carId && carSelect) {
+        carSelect.value = String(prefillData.carId);
         this.onCarSelected(prefillData.carId);
+      } else {
+        this.calculateTotalEstimate(true);
       }
     }
 
@@ -594,7 +692,9 @@ window.MocCarBooking = {
     const carId = document.getElementById('booking-car-id').value;
     const pickupDate = document.getElementById('booking-pickup').value;
     const returnDate = document.getElementById('booking-return').value;
-    const rentalPrice = window.MocCarUtils.parseMoney(document.getElementById('booking-rental-price').value);
+    const dailyRate = window.MocCarUtils.parseMoney(document.getElementById('booking-rental-price').value);
+    const totalPriceEl = document.getElementById('booking-total-price');
+    const parsedTotalPrice = totalPriceEl ? window.MocCarUtils.parseMoney(totalPriceEl.value) : 0;
     const customerName = document.getElementById('booking-customer-name').value.trim();
     const customerPhone = document.getElementById('booking-customer-phone') ? document.getElementById('booking-customer-phone').value.trim() : '';
     const deliveryAddressEl = document.getElementById('booking-delivery-address');
@@ -618,11 +718,8 @@ window.MocCarBooking = {
       return;
     }
 
-    if (!this.currentEditingId && pickupTime.getHours() !== new Date().getHours()) {
-      const currentHour = String(new Date().getHours()).padStart(2, '0');
-      window.MocCarApp.showToast(`Giờ nhận xe phải trùng với giờ hiện tại (${currentHour} giờ). Vui lòng chỉnh lại giờ nhận xe.`, 'warning');
-      return;
-    }
+    const { days } = this.getRentalDaysCount(pickupDate, returnDate);
+    const rentalPrice = parsedTotalPrice > 0 ? parsedTotalPrice : Math.round(dailyRate * days);
 
     // KIỂM TRA TRÙNG LỊCH HOẶC XE ĐANG CÓ NGƯỜI THUÊ
     if (status !== 'Đã Hủy' && status !== 'Đã Trả' &&
@@ -666,6 +763,7 @@ window.MocCarBooking = {
       carId,
       pickupDate,
       returnDate,
+      dailyRate: dailyRate,
       rentalPrice: rentalPrice,
       customerName,
       customerPhone,
@@ -808,7 +906,7 @@ window.MocCarBooking = {
     const searchKeyword = document.getElementById('filter-search')?.value.toLowerCase() || '';
 
     const filtered = rentals.filter(rent => {
-      const matchCar = !carFilter || rent.carId === carFilter;
+      const matchCar = !carFilter || String(rent.carId) === String(carFilter);
       const matchStatus = !statusFilter || rent.status === statusFilter;
       const matchSearch = !searchKeyword ||
         (rent.customerName && rent.customerName.toLowerCase().includes(searchKeyword)) ||
@@ -838,7 +936,9 @@ window.MocCarBooking = {
       const badgeClass = this.getStatusBadgeClass(rent.status);
       const hasImages = rent.idImages && rent.idImages.length > 0;
       const isDone = rent.status === 'Đã Trả';
-      const netCollected = rent.rentalPrice + (rent.depositDeduction || 0);
+      const netCollected = (Number(rent.rentalPrice) || 0) + (Number(rent.depositDeduction) || 0);
+      const safeId = this.escapeHtml(rent.id);
+      const showDailyBreakdown = Number(rent.dailyRate) > 0 && Number(rent.dailyRate) !== Number(rent.rentalPrice);
 
       return `
         <tr>
@@ -852,7 +952,7 @@ window.MocCarBooking = {
           </td>
           <td>
             <div class="car-cell">
-              <span class="plate-badge">${rent.bks}</span>
+              <span class="plate-badge">${this.escapeHtml(rent.bks)}</span>
               <span>${this.escapeHtml(rent.carName)}</span>
             </div>
           </td>
@@ -866,6 +966,7 @@ window.MocCarBooking = {
             <div style="font-weight: 700; color: var(--primary);">
               ${this.formatMoney(rent.rentalPrice)}
             </div>
+            ${showDailyBreakdown ? `<div style="font-size:0.72rem; color:var(--text-muted);">(${this.formatMoney(rent.dailyRate)}/ngày)</div>` : ''}
             ${isDone && rent.depositDeduction > 0 ? `<div style="font-size:0.73rem; color:var(--accent-gold);">+ ${this.formatMoney(rent.depositDeduction)} phụ thu</div>` : ''}
             ${isDone ? `<div style="font-size:0.75rem; font-weight:700; color:var(--primary); margin-top:2px;">Thực thu: ${this.formatMoney(netCollected)}</div>` : ''}
           </td>
@@ -895,26 +996,26 @@ window.MocCarBooking = {
           <td>
             <span class="badge ${badgeClass}">${rent.status}</span>
             <div style="font-size: 0.75rem; color: var(--text-dim); margin-top: 2px;">
-              <i class="fas fa-bullhorn"></i> ${rent.customerSource || 'Vãng lai'}
+              <i class="fas fa-bullhorn"></i> ${this.escapeHtml(rent.customerSource || 'Vãng lai')}
             </div>
           </td>
           <td>
             <div class="filter-group">
-              <button class="btn btn-secondary btn-sm" onclick="window.MocCarBooking.openQuickView('${rent.id}')" title="Xem chi tiết & ảnh giấy tờ">
+              <button type="button" class="btn btn-secondary btn-sm" data-action="view" data-id="${safeId}" title="Xem chi tiết & ảnh giấy tờ">
                 <i class="fas fa-eye"></i>
               </button>
 
               ${!isDone ? `
-                <button class="btn btn-primary btn-sm" onclick="window.MocCarBooking.openReturnSettlementModal('${rent.id}')" title="Xác nhận trả xe & quyết toán cọc">
+                <button type="button" class="btn btn-primary btn-sm" data-action="settle" data-id="${safeId}" title="Xác nhận trả xe & quyết toán cọc">
                   <i class="fas fa-check-circle"></i> Trả Xe
                 </button>
               ` : ''}
 
-              <button class="btn btn-secondary btn-sm" onclick="window.MocCarBooking.openModal('${rent.id}')" title="Sửa đơn">
+              <button type="button" class="btn btn-secondary btn-sm" data-action="edit" data-id="${safeId}" title="Sửa đơn">
                 <i class="fas fa-edit"></i>
               </button>
 
-              <button class="btn btn-danger btn-sm" onclick="window.MocCarBooking.deleteBooking('${rent.id}')" title="Xóa đơn">
+              <button type="button" class="btn btn-danger btn-sm" data-action="delete" data-id="${safeId}" title="Xóa đơn">
                 <i class="fas fa-trash-alt"></i>
               </button>
             </div>
@@ -973,7 +1074,8 @@ window.MocCarBooking = {
 
           <div class="glass-card" style="padding: 1rem;">
             <h4 style="color: var(--accent-gold); font-size: 0.85rem; margin-bottom: 0.5rem; text-transform: uppercase;"><i class="fas fa-wallet"></i> Quyết Toán Tiền Thuê & Cọc</h4>
-            <div>Giá thuê xe: <strong style="color: var(--primary); font-size: 1.1rem;">${this.formatMoney(rent.rentalPrice)}</strong></div>
+            <div>Tổng tiền thuê xe: <strong style="color: var(--primary); font-size: 1.1rem;">${this.formatMoney(rent.rentalPrice)}</strong></div>
+            ${Number(rent.dailyRate) > 0 && Number(rent.dailyRate) !== Number(rent.rentalPrice) ? `<div style="font-size: 0.8rem; color: var(--text-muted);">Đơn giá ngày: ${this.formatMoney(rent.dailyRate)}/ngày</div>` : ''}
             ${rent.depositType === 'Cọc giấy tờ' || rent.depositType === 'Cọc xe' ? `
               <div style="margin-top: 0.3rem;"><i class="fas fa-id-card" style="color:var(--accent-gold);"></i> Hình thức cọc: <strong>Cọc giấy tờ</strong></div>
               <div>Tên giấy tờ cọc: <strong style="color:var(--text-main);">${this.escapeHtml(rent.depositDetail || 'Giấy tờ tùy thân')}</strong></div>
@@ -999,21 +1101,24 @@ window.MocCarBooking = {
 
         ${imagesHtml}
 
-        <div style="display: flex; gap: 0.5rem; justify-content: flex-end; margin-top: 0.5rem;">
+        <div style="display: flex; gap: 0.5rem; justify-content: flex-end; flex-wrap: wrap; margin-top: 0.5rem;">
           ${rent.status === 'Đang Thuê' ? `
-            <button class="btn btn-secondary" onclick="window.MocCarBooking.openVehicleSwitchModal('${rent.id}')">
+            <button type="button" class="btn btn-secondary" onclick="window.MocCarBooking.openVehicleSwitchModal('${this.escapeHtml(rent.id)}')">
               <i class="fas fa-exchange-alt"></i> Đổi Xe
             </button>
           ` : ''}
           ${!isDone ? `
-            <button class="btn btn-primary" onclick="window.MocCarBooking.openReturnSettlementModal('${rent.id}')">
+            <button type="button" class="btn btn-primary" onclick="window.MocCarBooking.openReturnSettlementModal('${this.escapeHtml(rent.id)}')">
               <i class="fas fa-hand-holding-usd"></i> Xác Nhận Trả Xe & Quyết Toán Cọc
             </button>
           ` : `
             <span class="badge badge-done" style="padding: 8px 14px; font-size: 0.85rem;"><i class="fas fa-check-double"></i> Đã hoàn thành trả xe & cộng dồn doanh thu</span>
           `}
-          <button class="btn btn-secondary" onclick="window.MocCarBooking.openModal('${rent.id}'); document.getElementById('modal-quick-view').classList.remove('active');">
+          <button type="button" class="btn btn-secondary" onclick="window.MocCarBooking.openModal('${this.escapeHtml(rent.id)}')">
             <i class="fas fa-edit"></i> Chỉnh Sửa
+          </button>
+          <button type="button" class="btn btn-danger" onclick="window.MocCarBooking.deleteBooking('${this.escapeHtml(rent.id)}')">
+            <i class="fas fa-trash-alt"></i> Xóa Đơn
           </button>
         </div>
       </div>
@@ -1083,15 +1188,46 @@ window.MocCarBooking = {
   },
 
   deleteBooking(id) {
-    if (confirm('Bạn có chắc chắn muốn xóa đơn cho thuê xe này?')) {
-      const deleted = window.MocCarStore.deleteRental(id);
-      if (!deleted) {
-        window.MocCarApp.showToast('Không tìm thấy đơn thuê để xóa. Vui lòng tải lại danh sách và thử lại.', 'danger');
-        return;
-      }
-      window.MocCarApp.showToast('Đã xóa đơn thuê thành công', 'info');
-      window.MocCarApp.refreshAllViews();
+    const rental = window.MocCarStore.getRentalById(id);
+    if (!rental) {
+      window.MocCarApp.showToast('Không tìm thấy đơn thuê để xóa. Vui lòng tải lại danh sách và thử lại.', 'danger');
+      return;
     }
+
+    const modal = document.getElementById('modal-confirm-delete');
+    const details = document.getElementById('confirm-delete-details');
+    if (modal && details) {
+      this.currentPendingDeleteId = rental.id;
+      details.innerHTML = `
+        <div><strong>Khách hàng:</strong> ${this.escapeHtml(rental.customerName || 'Khách vãng lai')}</div>
+        <div><strong>Xe:</strong> ${this.escapeHtml(rental.carName || '')} (${this.escapeHtml(rental.bks || '---')})</div>
+        <div><strong>Tổng tiền thuê:</strong> <span style="color: var(--primary); font-weight: 700;">${this.formatMoney(rental.rentalPrice)}</span></div>
+      `;
+      modal.classList.add('active');
+      return;
+    }
+
+    if (confirm('Bạn có chắc chắn muốn xóa đơn cho thuê xe này?')) {
+      this.currentPendingDeleteId = rental.id;
+      this.executeDeleteBooking();
+    }
+  },
+
+  executeDeleteBooking() {
+    const id = this.currentPendingDeleteId;
+    if (!id) return;
+
+    const deleted = window.MocCarStore.deleteRental(id);
+    this.currentPendingDeleteId = null;
+    document.getElementById('modal-confirm-delete')?.classList.remove('active');
+    document.getElementById('modal-quick-view')?.classList.remove('active');
+
+    if (!deleted) {
+      window.MocCarApp.showToast('Không tìm thấy đơn thuê để xóa. Vui lòng tải lại danh sách và thử lại.', 'danger');
+      return;
+    }
+    window.MocCarApp.showToast('Đã xóa đơn thuê thành công', 'info');
+    window.MocCarApp.refreshAllViews();
   },
 
   getStatusBadgeClass(status) {
