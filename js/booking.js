@@ -629,9 +629,10 @@ window.MocCarBooking = {
 
       const sourceSelect = document.getElementById('booking-customer-source');
       if (sourceSelect) {
-        const srcVal = rental.customerSource || 'Khách vãng lai';
+        let srcVal = rental.customerSource || 'Khách ngoài / Khách lẻ';
+        if (srcVal === 'Khách vãng lai' || srcVal === 'Vãng lai') srcVal = 'Khách ngoài / Khách lẻ';
         const hasSrc = Array.from(sourceSelect.options).some(opt => opt.value === srcVal);
-        sourceSelect.value = hasSrc ? srcVal : 'Khách vãng lai';
+        sourceSelect.value = hasSrc ? srcVal : 'Khách ngoài / Khách lẻ';
       }
 
       document.getElementById('booking-status').value = rental.status || 'Đã Đặt';
@@ -665,6 +666,8 @@ window.MocCarBooking = {
       document.getElementById('booking-deposit-type').value = 'Cọc tiền';
       document.getElementById('booking-deposit-amount').value = '';
       document.getElementById('booking-deposit-detail').value = '';
+      const sourceSelect = document.getElementById('booking-customer-source');
+      if (sourceSelect) sourceSelect.value = 'Khách ngoài / Khách lẻ';
       this.toggleDepositFields('Cọc tiền');
 
       if (prefillData?.carId && carSelect) {
@@ -772,7 +775,7 @@ window.MocCarBooking = {
       depositType,
       depositAmount,
       depositDetail,
-      customerSource: document.getElementById('booking-customer-source').value,
+      customerSource: document.getElementById('booking-customer-source').value || 'Khách ngoài / Khách lẻ',
       status: status,
       note: document.getElementById('booking-note').value.trim()
     };
@@ -996,7 +999,7 @@ window.MocCarBooking = {
           <td>
             <span class="badge ${badgeClass}">${rent.status}</span>
             <div style="font-size: 0.75rem; color: var(--text-dim); margin-top: 2px;">
-              <i class="fas fa-bullhorn"></i> ${this.escapeHtml(rent.customerSource || 'Vãng lai')}
+              <i class="fas fa-bullhorn"></i> ${this.escapeHtml(rent.customerSource || 'Khách ngoài / Khách lẻ')}
             </div>
           </td>
           <td>

@@ -63,7 +63,7 @@ class Store {
       if (isNaN(price) || price <= 0) {
         const car = this.getCarById(rent.carId);
         const dailyRate = car ? (Number(car.dailyRate) || 150000) : 150000;
-        
+
         let days = 1;
         if (rent.pickupDate && rent.returnDate) {
           const start = new Date(rent.pickupDate);
@@ -171,9 +171,9 @@ class Store {
       if (car.status !== 'Hoạt động') return false;
       return !(this.rentals || []).some(rental => {
         if (String(rental.carId) !== String(car.id) ||
-            (excludeRentalId && String(rental.id) === String(excludeRentalId)) ||
-            rental.status === 'Đã Hủy' ||
-            rental.status === 'Đã Trả') return false;
+          (excludeRentalId && String(rental.id) === String(excludeRentalId)) ||
+          rental.status === 'Đã Hủy' ||
+          rental.status === 'Đã Trả') return false;
 
         const rentalStart = new Date(rental.pickupDate);
         const rentalEnd = new Date(rental.returnDate);
@@ -195,9 +195,9 @@ class Store {
     const originalReturnTime = new Date(rental.returnDate);
     const now = new Date();
     if (isNaN(transitionTime.getTime()) ||
-        isNaN(originalReturnTime.getTime()) ||
-        transitionTime.getTime() > now.getTime() ||
-        originalReturnTime <= transitionTime) {
+      isNaN(originalReturnTime.getTime()) ||
+      transitionTime.getTime() > now.getTime() ||
+      originalReturnTime <= transitionTime) {
       return { success: false, error: 'Đơn thuê không còn thời gian tiếp tục để chuyển sang xe khác.' };
     }
 
@@ -307,7 +307,7 @@ class Store {
       depositRefunded: isDone ? (rentalData.depositRefunded !== undefined ? (Number(rentalData.depositRefunded) || 0) : depositAmt) : 0,
       depositDeduction: isDone ? (Number(rentalData.depositDeduction) || 0) : 0,
       depositDeductionReason: rentalData.depositDeductionReason || '',
-      customerSource: rentalData.customerSource || 'Khách vãng lai',
+      customerSource: rentalData.customerSource || 'Khách ngoài / Khách lẻ',
       status: rentalData.status || 'Đã Đặt',
       note: rentalData.note || '',
       isVehicleSwitchContinuation: rentalData.isVehicleSwitchContinuation === true,
@@ -342,11 +342,11 @@ class Store {
 
       const initialDeposit = rentalData.depositAmount !== undefined ? (Number(rentalData.depositAmount) || 0) : (current.depositAmount || 0);
 
-      const depositRefunded = isCompleting 
+      const depositRefunded = isCompleting
         ? (rentalData.depositRefunded !== undefined ? (Number(rentalData.depositRefunded) || 0) : (current.depositRefunded !== undefined ? current.depositRefunded : initialDeposit))
         : 0;
 
-      const depositDeduction = isCompleting 
+      const depositDeduction = isCompleting
         ? (rentalData.depositDeduction !== undefined ? (Number(rentalData.depositDeduction) || 0) : (current.depositDeduction || 0))
         : 0;
 
@@ -414,11 +414,13 @@ class Store {
     const returnHistory = [];
 
     const sourceStats = {
+      'Khách ngoài / Khách lẻ': 0,
+      'Khách của khách sạn': 0,
       'Facebook': 0,
       'Khách quen': 0,
       'Giới thiệu': 0,
       'TikTok': 0,
-      'Khách vãng lai': 0,
+      'Google': 0,
       'Khác': 0
     };
 
@@ -495,7 +497,8 @@ class Store {
           activeRentalsCount++;
         }
 
-        const src = rent.customerSource || 'Khác';
+        const rawSrc = rent.customerSource || 'Khách ngoài / Khách lẻ';
+        const src = (rawSrc === 'Khách vãng lai' || rawSrc === 'Vãng lai') ? 'Khách ngoài / Khách lẻ' : rawSrc;
         if (sourceStats[src] !== undefined) {
           sourceStats[src]++;
         } else {

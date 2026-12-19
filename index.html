@@ -307,10 +307,40 @@
 
         <!-- Return Transaction History Ledger Table -->
         <div class="glass-card" style="margin-bottom: 1.5rem;">
-          <div class="chart-header">
+          <div class="chart-header" style="flex-wrap: wrap; gap: 0.75rem;">
             <div class="chart-title">
               <i class="fas fa-receipt" style="color: var(--primary);"></i> Sổ Nhật Ký Giao Dịch Trả Xe & Cộng Dồn Doanh
               Thu
+            </div>
+
+            <div class="filter-group" style="gap: 0.5rem;">
+              <select class="select-custom" id="export-excel-scope" title="Chọn phạm vi xuất Excel">
+                <option value="month">Xuất theo tháng</option>
+                <option value="all">Toàn bộ lịch sử cho thuê</option>
+              </select>
+
+              <div id="export-excel-month-controls" style="display: inline-flex; gap: 0.4rem; align-items: center;">
+                <select class="select-custom" id="export-excel-month" title="Chọn tháng muốn xuất">
+                  <option value="1">Tháng 1</option>
+                  <option value="2">Tháng 2</option>
+                  <option value="3">Tháng 3</option>
+                  <option value="4">Tháng 4</option>
+                  <option value="5">Tháng 5</option>
+                  <option value="6">Tháng 6</option>
+                  <option value="7">Tháng 7</option>
+                  <option value="8">Tháng 8</option>
+                  <option value="9">Tháng 9</option>
+                  <option value="10">Tháng 10</option>
+                  <option value="11">Tháng 11</option>
+                  <option value="12">Tháng 12</option>
+                </select>
+                <select class="select-custom" id="export-excel-year" title="Chọn năm muốn xuất"></select>
+              </div>
+
+              <button type="button" class="btn btn-primary btn-sm" id="btn-export-excel"
+                onclick="window.MocCarReports.exportRentalHistoryExcel()">
+                <i class="fas fa-file-excel"></i> Xuất File Excel
+              </button>
             </div>
           </div>
           <div class="data-table-container">
@@ -561,11 +591,12 @@
             <div class="form-group">
               <label class="form-label">Nguồn Khách Hàng</label>
               <select class="form-select" id="booking-customer-source">
+                <option value="Khách ngoài / Khách lẻ" selected>Khách ngoài / Khách lẻ</option>
+                <option value="Khách của khách sạn">Khách của khách sạn</option>
                 <option value="Facebook">Facebook Page / Ads</option>
                 <option value="Khách quen">Khách quen đặt lại</option>
                 <option value="Giới thiệu">Người quen giới thiệu</option>
                 <option value="TikTok">TikTok Video / Livestream</option>
-                <option value="Khách vãng lai">Khách vãng lai / Trực tiếp</option>
                 <option value="Google">Google Search / Map</option>
               </select>
             </div>
